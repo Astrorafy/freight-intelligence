@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101314">
+  <title>Trip Planner · Freight Intelligence</title>
+  <link rel="stylesheet" href="/assets/vendor/leaflet.css">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script defer src="/assets/vendor/leaflet.js"></script>
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#overview"><span class="brand-icon" aria-hidden="true"></span><span>Freight<span class="brand-light"> Intelligence</span><small>QUÉBEC OPERATIONS</small></span></a>
+    <div class="side-label">WORKSPACE</div>
+    <nav aria-label="Main navigation">
+      <a href="#overview" data-page="overview" data-icon="grid">Overview</a>
+      <a href="#planner" data-page="planner" data-icon="route">Intelligent Trip Planner</a>
+      <a href="#weather" data-page="weather" data-icon="cloud">Weather Intelligence</a>
+      <a href="#roads" data-page="roads" data-icon="road">Road Intelligence</a>
+      <a href="#finance" data-page="finance" data-icon="chart">Financial Analytics</a>
+    </nav>
+    <div class="sidebar-bottom"><span class="workspace-icon" aria-hidden="true">QC</span><span>Québec pilot<small>Local workspace</small></span></div>
+  </aside>
+  <main class="workspace">
+    <div class="topbar"><span class="breadcrumb">Workspace <span>/</span> <strong id="breadcrumb">Trip Planner</strong></span><div class="top-actions"><span class="connection" id="connection"></span><button class="button quiet" id="history" data-icon="history">Run history</button></div></div>
+    <div class="content">
+      <header class="page-header">
+        <div><h1 id="page-title">Intelligent Trip Planner</h1><p id="page-description">Compare route options, weather exposure and shipment economics.</p></div>
+        <button class="button primary" id="edit" data-icon="sliders">Configure trip</button>
+      </header>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <section id="planner" aria-label="Trip comparison">
+        <div class="trip-bar"><div class="trip-icon" data-icon="route"></div><div><span class="trip-label">PILOT CORRIDOR</span><h2 id="corridor">Boucherville <span>→</span> Saint-Hyacinthe</h2></div><div class="trip-meta" id="trip-meta"></div></div>
+        <div class="metrics" id="metrics" aria-label="Selected comparison metrics"></div>
+        <div class="planner-grid">
+          <section class="panel map-panel" aria-labelledby="map-title">
+            <header class="panel-head"><div><h2 id="map-title">Route map</h2><p id="map-caption">Explore candidate geometry and forecast locations.</p></div><button class="button quiet small" id="fit" data-icon="expand" aria-label="Fit all routes">Fit routes</button></header>
+            <div class="map-stage"><div id="map" aria-label="Interactive route map"></div><div id="map-note" class="map-note" hidden></div></div>
+            <div class="map-footer"><div id="map-legend" class="map-legend"></div><label class="toggle"><input type="checkbox" id="show-weather" checked> Weather samples</label></div>
+          </section>
+          <section class="panel review-panel" id="review" aria-label="Route review"></section>
+        </div>
+        <section class="panel comparison-panel" aria-labelledby="comparison-title">
+          <header class="panel-head"><div><h2 id="comparison-title">Compare options</h2><p id="comparison-count">Route and departure scenarios</p></div><span class="tag neutral">Times in Québec</span></header>
+          <div class="table-wrap" id="comparisons"></div>
+        </section>
+      </section>
+      <section id="insights" hidden></section>
+      <footer class="footer"><span>Freight Intelligence</span><span>Québec corridor pilot</span></footer>
+    </div>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="trip-form">
+      <header class="dialog-header"><div><h2 id="editor-title">Configure trip</h2><p>Five-axle tractor-trailer · Québec pilot corridor</p></div><button type="button" class="button quiet icon-button" data-close aria-label="Close trip configuration">×</button></header>
+      <div class="dialog-body" id="form-fields"></div>
+      <footer class="dialog-footer"><p id="form-status" role="status"></p><button type="button" class="button quiet" data-close>Cancel</button><button type="submit" class="button primary" id="submit-trip" data-icon="play">Run comparison</button></footer>
+    </form>
+  </dialog>
+  <dialog id="history-dialog" aria-labelledby="history-title">
+    <header class="dialog-header"><div><h2 id="history-title">Run history</h2><p>Saved SQLite comparisons</p></div><button type="button" class="button quiet icon-button" data-close aria-label="Close history">×</button></header>
+    <div class="dialog-body" id="run-list"></div>
+  </dialog>
+</body>
+</html>

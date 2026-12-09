@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "freight-intelligence"
+version = "0.1.0"
+description = "Freight trip planning and decision support for Québec trucking companies"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["shapely>=2,<3", "tzdata>=2026.1"]
+
+[project.scripts]
+freight-intelligence = "freight_intelligence.__main__:main"
+freight-intelligence-web = "freight_intelligence.web:main"
+
+[project.optional-dependencies]
+web = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+freight_intelligence = ["static/*", "static/vendor/*", "static/vendor/images/*"]

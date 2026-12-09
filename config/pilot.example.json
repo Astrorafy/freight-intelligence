@@ -1,0 +1,30 @@
+{
+  "truck": {
+    "axles": 5,
+    "length_m": 21.0,
+    "width_m": 2.6,
+    "height_m": 4.1,
+    "weight_t": 35.0,
+    "max_axle_load_t": 9.0,
+    "hazmat": false,
+    "liters_per_100km": 35.0
+  },
+  "pickup": {"coordinates": [-73.439, 45.591], "access": "through"},
+  "delivery": {"coordinates": [-72.965, 45.628], "access": "through"},
+  "departures": ["REPLACE_WITH_FIRST_DEPARTURE", "REPLACE_WITH_SECOND_DEPARTURE"],
+  "delivery_window": ["REPLACE_WITH_WINDOW_START", "REPLACE_WITH_WINDOW_END"],
+  "eta_buffer_minutes": 15,
+  "pre_departure_stop_minutes": 0,
+  "weather_severity": {
+    "freezing precipitation": "high",
+    "snow": "moderate",
+    "heavy precipitation": "severe"
+  },
+  "costs": {
+    "revenue_cad": 400.0,
+    "labor_cad_per_hour": 40.0,
+    "nonfuel_cad_per_km": 0.35,
+    "fixed_trip_cad": 30.0,
+    "diesel_fallback_cad_per_l": null
+  }
+}
