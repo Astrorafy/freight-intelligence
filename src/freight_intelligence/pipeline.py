@@ -4,7 +4,7 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -14,9 +14,11 @@ from shapely.geometry import Point, mapping
 from shapely.ops import substring, unary_union
 
 from .analysis import (LONGITUDE_SCALE, METERS_PER_DEGREE, compare, match_roads, project,
-                       prioritize, road_geometries, routes_from, weather_sites)
-from .config import DESTINATION, LOCAL, ORIGIN, Config
+                       departure_windows, prioritize, road_geometries, routes_from, weather_exposure, weather_sites)
+from .config import DESTINATION, LOCAL, ORIGIN, Config, timestamp
 from .providers import ProviderError, Providers
+from .fleet import suitability
+from .forecast import GRID_MAX_AGE, GRID_START, ForecastCache, GridForecast, grid_point, six_hour_ends
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -173,14 +175,18 @@ def search_routes(provider, config, key, issues):
     return routes, attempts, assessments
 
 
-def collect(provider, config, now, key):
+def collect(provider, config, now, key, progress=None):
     issues, sites, source_ids = [], [], {}
     endpoints = (config.pickup.coordinates, config.delivery.coordinates)
+    if progress:
+        progress("routing_and_roads")
     routes, attempts, assessments = search_routes(provider, config, key, issues)
     source_ids["routing"] = [a["routing_snapshot"] for a in attempts if "routing_snapshot" in a]
     for layer in ("aq_camion", "evenements"):
         source_ids[layer] = [i for a in attempts for i in a.get("road_snapshots", {}).get(layer, [])]
 
+    if progress:
+        progress("weather_and_prices")
     try:
         features, source_ids["weather"] = provider.weather(corridor_bounds(routes, .35, endpoints))
         sites, rejected = weather_sites(features, datetime.now(UTC))
@@ -191,20 +197,50 @@ def collect(provider, config, now, key):
     except ProviderError as exc:
         issues.append(str(exc))
 
-    try:
-        diesel = provider.diesel(now.astimezone(LOCAL).date())
-        source_ids["diesel"] = diesel["snapshot_id"]
-    except ProviderError as exc:
-        issues.append(str(exc))
-        fallback = config.costs["diesel_fallback_cad_per_l"]
-        diesel = {"kind": "configured_assumption", "cad_per_l": fallback} if fallback is not None else None
-        if diesel:
-            issues.append("Costs use the configured diesel assumption.")
+    company_price = config.costs.get("company_diesel_cad_per_l")
+    diesel = None
+    if company_price is not None:
+        diesel = {"kind": "company_reported", "cad_per_l": company_price,
+                  "source": config.costs["company_diesel_source"]}
+    elif config.costs.get("use_public_diesel_benchmark", False):
+        try:
+            diesel = provider.diesel(now.astimezone(LOCAL).date())
+            source_ids["diesel"] = diesel["snapshot_id"]
+        except ProviderError as exc:
+            issues.append(str(exc))
+    if diesel is None and (fallback := config.costs.get("diesel_fallback_cad_per_l")) is not None:
+        diesel = {"kind": "configured_assumption", "cad_per_l": fallback}
+        issues.append("Costs use the configured diesel assumption.")
 
+    hourly = {}
+    requested_cells = set()
+    for route in routes:
+        for departure in config.departures:
+            moving_at = departure + timedelta(minutes=config.stop_minutes)
+            exposure = weather_exposure(route, moving_at, config.eta_buffer, sites, config.weather_severity)
+            hourly[route.identifier, departure] = exposure
+            for segment in exposure["segments"]:
+                end = timestamp(segment["to_utc"])
+                if segment["coverage"] != "full" and end > now + GRID_START:
+                    start = max(timestamp(segment["from_utc"]), now + GRID_START)
+                    requested_cells.update((grid_point(segment["lon_lat"]), valid)
+                                           for valid in six_hour_ends(start, end))
+    grid = GridForecast(provider, now)
+    grid.load(requested_cells)
+    if requested_cells and grid.issued is None:
+        issues.append("No current GDPS model run was confirmed. Extended forecast coverage is unknown.")
+    if grid.skipped:
+        issues.append(f"{grid.skipped} GDPS field requests fell outside the per-comparison request budget.")
+    source_ids["weather_grid"] = grid.snapshots
+
+    if progress:
+        progress("comparison")
     rows = []
     for route in routes:
         matches, roads_complete = assessments[route.identifier]
-        rows.extend(compare(route, t, config, diesel, sites, matches, roads_complete)
+        rows.extend(compare(route, t, config, diesel, sites, matches, roads_complete,
+                            grid if grid.fields and hourly[route.identifier, t]["fully_covered_pct"] < 100 else None,
+                            hourly[route.identifier, t])
                     for t in config.departures)
     rows = prioritize(rows)
     verified = [row for row in rows if row["priority"] == "within_checked_constraints"]
@@ -218,7 +254,14 @@ def collect(provider, config, now, key):
         "source_snapshots": source_ids,
         "routing_attempts": attempts,
         "verified_options": [{"route": row["route"], "departure_local": row["departure_local"]} for row in verified],
-        "weather_policy_version": "citypage-condition-v1",
+        "weather_policy_version": "citypage-gdps-v2",
+        "favorable_windows": departure_windows(rows, datetime.now(UTC)),
+        "forecast_refresh": {
+            "requests": provider.forecast_updates + grid.updates,
+            "grid_run_utc": grid.issued.isoformat() if grid.issued else None,
+            "grid_refresh_by_utc": (grid.issued + GRID_MAX_AGE).isoformat() if grid.issued else None,
+            "checked_utc": datetime.now(UTC).isoformat(),
+        },
         "weather_severity_policy": config.weather_severity,
         "sources": {
             "routing": "openrouteservice by HeiGIT | Data from OpenStreetMap contributors",
@@ -228,8 +271,10 @@ def collect(provider, config, now, key):
         },
         "diesel": diesel, "issues": issues, "comparisons": rows,
         "limitations": [
-            "Advisory weather flags use hourly city forecasts and a configurable passage window. "
-            "The forecast may differ from road-surface conditions.",
+            "Weather evidence combines local hourly conditions with lower-confidence 15 km GDPS guidance "
+            "where usable. Six-hour intervals can hide variations within the passage window.",
+            "Forecasts are advisory. Road surfaces, numeric visibility and future road restrictions "
+            "require additional evidence.",
             "Road layer matches are geometric approximations. Posted restrictions take precedence. "
             "Separate planned works, seasonal load limits, sign-level clearances and forecast road conditions "
             "are outside this pilot.",
@@ -240,7 +285,7 @@ def collect(provider, config, now, key):
     }
 
 
-def run(config: Config, database: Path, out_dir: Path, key: str | None, now: datetime) -> dict:
+def run(config: Config, database: Path, out_dir: Path, key: str | None, now: datetime, progress=None) -> dict:
     database.parent.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     run_id = uuid4().hex
@@ -263,8 +308,15 @@ def run(config: Config, database: Path, out_dir: Path, key: str | None, now: dat
                 return cursor.lastrowid
 
         try:
-            routes, report = collect(Providers(record), config, now, key)
+            routes, report = collect(Providers(record, ForecastCache(connection)), config, now, key, progress)
+            if config.vehicle_context:
+                for row in report["comparisons"]:
+                    row["vehicle_suitability"] = suitability(config.vehicle_context, row, now)
+                    if row.get("fuel_l") is not None and row["fuel_l"] > config.vehicle_context["tank_l"]:
+                        row["gaps"].append("Estimated fuel exceeds recorded tank capacity. Review the fuel stop plan.")
             report.update(run_id=run_id, started_utc=now.isoformat(), inputs=asdict(config))
+            if progress:
+                progress("saving")
             report_json = encode(report)
             with connection:
                 connection.executemany(

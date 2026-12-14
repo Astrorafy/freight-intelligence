@@ -120,3 +120,39 @@ The report's broad geometric coverage metric measures overlap with available MTM
 Before presenting a route as verified or suitable for dispatch, improve road matching to distinguish traveled links from neighboring, merging or crossing links. Validate against this saved industrial case and a true-ban control. Exercise an authenticated avoidance request on the control and check its returned route with fresh MTMD data. A comparison-only interface can show candidate costs and weather now if it separates confirmed restrictions, ambiguous matches, unknown coverage and an empty verified list. It should distinguish an option that is nondominated within the review group from a verified option.
 
 The Phase 3 matcher replayed the saved industrial geometry against its stored MTMD records. Per route, six flags moved to likely off-path, including both unauthorized Beloeil U-turn links. Six matches still require review and neither route is verified. Saved run history retains the original analytical result.
+
+
+## Phase 6 extended forecast validation
+
+ECCC's public MSC GeoMet WMS serves the Global Deterministic Prediction System (GDPS) 15 km product. Datamart publishes its run files twice daily. The adapter checks the date, model cycle and presence of the exact 168-hour temperature file name before requesting numeric point evidence from GeoMet. Each request selects one layer, with explicit valid and reference timestamps. No ECCC credentials or paid service are required. ECCC's licence and attribution apply. [GDPS product](https://eccc-msc.github.io/open-data/msc-data/nwp_gdps/readme_gdps_en/) · [Datamart schema](https://eccc-msc.github.io/open-data/msc-data/nwp_gdps/readme_gdps-datamart_en/) · [GeoMet WMS](https://eccc-msc.github.io/open-data/msc-geomet/wms_en/) · [Licence](https://eccc-msc.github.io/open-data/licence/readme_en/)
+
+The live adapter retrieved a GeoJSON forecast at −73.20°, 45.60° from the 2026-12-10 12:00 UTC model run, valid 2026-12-17 12:00 UTC (+168 h). It validated a temperature of −9.87 °C, six-hour precipitation of 0 mm and gust of 3.28 km/h. The Datamart directory confirmed the matching +168 h file without downloading the GRIB file. The test produced an empty or unmatched optional-layer response and a network failure. A separate probe returned an empty snowfall response. Missing responses remain null. A combined multi-layer point request failed with `InvalidLayersParameter`; the adapter uses single-layer requests. An extended Citypage sample exposed named periods without verified absolute boundaries for matching, so longer-range passage matching uses GDPS timestamps.
+
+| Indicator | Interpretation |
+| --- | --- |
+| Temperature | Model air temperature at the valid time. Does not describe pavement temperature or prove icing. |
+| Precipitation | Model accumulation over the six hours ending at the valid time. When phase is missing, nonzero accumulation flags precipitation with unknown phase. |
+| Snowfall and freezing rain | Snow water equivalent and categorical precipitation type where individual responses validate. Snow water equivalent is a liquid depth, separate from snow depth. No claim of complete corridor coverage for either layer. |
+| Wind gust | Verified numeric GeoMet value converted from m/s to km/h. The pilot flags 60 km/h and above under the configured wind severity. This is an advisory threshold. |
+| Visibility | Hourly text may flag fog or blowing snow. No validated numeric visibility layer is used. |
+
+The corridor replay used two archived HeiGIT geometries with current public weather and a new comparison. Both near-term scenarios had 100% classified Citypage coverage. The first pass had no complete GDPS samples because each sampled cell lacked at least one core field. A bounded retry reused seven cached responses and reached 62.5% classified GDPS coverage on each route for both December 17 departure samples. Provider gaps kept total exposure unknown. Both departure samples used the same native model window, and road checks were intentionally unavailable in this replay, so it produced no favorable or verified option. SQLite foreign-key checks passed.
+
+Local evidence is under `data/phase6-validation-20261210-192859/`: `pilot.sqlite` and `reports/comparison-0fad8895212e4ba9a41f3a0192795536.json`. The replay used no routing key.
+
+
+## Phase 8 fuel data validation
+
+On December 10, 2026 the public 2025 and 2026 Régie regional CSVs returned HTTP 200. The application validated both files and found observations for 17 Québec regions. Montérégie’s latest observation in the 2026 response was **November 30, 2026 at 2.544 CAD/L**. The application keeps the observation date separate from retrieval time. A daily series may contain gaps, and monthly trends use only published observations. [Regional downloadable statistics](https://www.regie-energie.qc.ca/fr/consommateurs/informations-pratiques/carburant-diesel-par-region-administrative-du-quebec-version-telechargeable)
+
+The official public station map loaded a compressed GeoJSON publication with 2,487 features and a generated timestamp. The application retained 75 points in the pilot rectangle and found 35 within 3 km of the first archived HGV route. Of those, 32 included a usable posted diesel price. Every candidate remained **truck access unverified**. The station record provided location, operating status, and available fuel and prices. It did not provide truck access or a separate diesel-price timestamp for each station. The app links the price to the snapshot publication time. The map can omit commercial cardlock facilities. [Official station map](https://regieessencequebec.ca/) · [Régie consumer FAQ](https://www.regie-energie.qc.ca/fr/foire-aux-questions/prix-essence-quebec/pour-les-consommateurs)
+
+An OpenStreetMap service probe timed out and alternate mirrors returned unusable or rejected responses. The application uses the Régie source for the pilot. The Régie provides public access and a download option. Its FAQ describes open-data publication as under consideration. The project keeps cached provider files local and cites the source. No routing key was used for validation. See `data/phase8-public-validation/validation.json` and its SQLite cache.
+
+
+## Keyless demo evidence
+
+The packaged `src/freight_intelligence/demo_data/pilot-archive.json` is a minimized presentation excerpt from the December 10, 2026 replay `0fad8895212e4ba9a41f3a0192795536`. The underlying HGV geometry was captured December 9 on the published Boucherville–Saint-Hyacinthe pilot endpoints. The excerpt keeps two routes and two departure times per route with the original forecast issue and valid times. It removes raw provider responses, road-source records and price feeds. Fictional company prices and operating costs are applied locally to the recorded geometry and durations. The replay's road status remains review-only. [Replay validation](#phase-6-extended-forecast-validation)
+
+- Routing excerpt © openrouteservice by HeiGIT. Map data © OpenStreetMap contributors. The hosted routing excerpt is distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) per [HeiGIT's hosted terms](https://account.heigit.org/info/tos) and [provider licensing clarification](https://ask.openrouteservice.org/t/free-plan-in-an-app-with-a-paid-tier-license-cc-by-sa-4-0-personal-data-and-attribution-questions/8079/). [OpenStreetMap attribution](https://www.openstreetmap.org/copyright)
+- Weather data source is Environment and Climate Change Canada, Meteorological Service of Canada, via MSC GeoMet. Contains information licensed under the Environment and Climate Change Canada Data Services End-use Licence. Forecast values are archived, and displayed classifications reflect the application policy. [ECCC licence](https://eccc-msc.github.io/open-data/licence/readme_en/)

@@ -6,7 +6,7 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, UTC, datetime, timedelta
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -49,10 +49,12 @@ class ProviderError(ValueError):
 
 
 class Providers:
-    def __init__(self, record):
+    def __init__(self, record, forecast_cache=None):
         self.record = record
+        self.forecast_cache = forecast_cache
+        self.forecast_updates = []
 
-    def fetch(self, source, url, *, key=None, payload=None, road_batch=None):
+    def fetch(self, source, url, *, key=None, payload=None, road_batch=None, timeout=20, attempts=2):
         headers = {"User-Agent": "freight-intelligence-pilot/0.2"}
         body = None
         if payload is not None:
@@ -61,14 +63,14 @@ class Providers:
         request = Request(url, data=body, headers=headers)
         if key:
             request.add_unredirected_header("Authorization", key)
-        for attempt in range(2):
+        for attempt in range(attempts):
             try:
                 available = MAX_BYTES
                 if road_batch is not None:
                     available = min(available, ROAD_BYTE_LIMIT - road_batch.body_bytes)
                     if available <= 0:
                         raise ProviderError(f"{source} reached the road response byte budget")
-                with urlopen(request, timeout=20) as response:
+                with urlopen(request, timeout=timeout) as response:
                     raw = response.read(available + 1)
                     status = response.status
                     if road_batch is not None:
@@ -89,17 +91,34 @@ class Providers:
                 # Error response bodies can echo request details. Store only allowlisted reasons.
                 detail = f"HTTP {status}" + (f" ({reason})" if reason else "")
                 snapshot = self.record(source, url, status, None, detail)
-                if attempt or status not in (500, 502, 503, 504):
+                if attempt + 1 >= attempts or status not in (500, 502, 503, 504):
                     raise ProviderError(f"{source} {detail}", status, snapshot) from None
             except (URLError, TimeoutError, OSError):
                 self.record(source, url, None, None, "network request failed")
-                if attempt:
+                if attempt + 1 >= attempts:
                     raise ProviderError(f"{source} network request failed") from None
             time.sleep(1)
         raise AssertionError("request retry loop exhausted")
 
+    def forecast_response(self, source, url, max_age):
+        cached = self.forecast_cache.get(url, max_age, datetime.now(UTC)) if self.forecast_cache else None
+        if cached:
+            raw, fetched = cached
+            snapshot = self.record(source, url, 200, raw, "Cache hit; original retrieval in forecast_refresh")
+        else:
+            raw, snapshot = self.fetch(source, url)
+            fetched = datetime.now(UTC)
+            if self.forecast_cache and source == "weather_catalog" and b"_MSC_GDPS_AirTemp_" in raw:
+                self.forecast_cache.put(url, raw, fetched)
+        self.forecast_updates.append({"snapshot": snapshot, "source": source,
+                                      "fetched_utc": fetched.isoformat(), "cache_hit": bool(cached)})
+        return raw, snapshot, fetched
+
     def geojson(self, source, url, **kwargs):
-        raw, snapshot = self.fetch(source, url, **kwargs)
+        if source == "weather":
+            raw, snapshot, fetched = self.forecast_response(source, url, timedelta(minutes=20))
+        else:
+            raw, snapshot = self.fetch(source, url, **kwargs)
         try:
             document = json.loads(raw)
             if not isinstance(document, dict) or document.get("type") != "FeatureCollection":
@@ -112,6 +131,8 @@ class Providers:
                 raise ValueError
         except (ValueError, KeyError, UnicodeError) as exc:
             raise ProviderError(f"{source} returned invalid FeatureCollection") from exc
+        if source == "weather" and self.forecast_cache:
+            self.forecast_cache.put(url, raw, fetched)
         return document, snapshot
 
     def routing(self, truck, key, endpoints=(ORIGIN, DESTINATION), avoid=None):

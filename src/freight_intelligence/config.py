@@ -13,6 +13,8 @@ from .weather_policy import severity_policy
 LOCAL = ZoneInfo("America/Toronto")
 ORIGIN = (-73.439, 45.591)
 DESTINATION = (-72.965, 45.628)
+PICKUP_BOUNDS = (-73.515, 45.535, -73.375, 45.665)
+DELIVERY_BOUNDS = (-73.075, 45.545, -72.855, 45.710)
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,7 @@ class Config:
     weather_severity: dict = field(default_factory=lambda: severity_policy({}))
     pickup: Stop = field(default_factory=lambda: Stop(ORIGIN))
     delivery: Stop = field(default_factory=lambda: Stop(DESTINATION))
+    vehicle_context: dict | None = None
 
     @classmethod
     def load(cls, path: Path, now: datetime) -> "Config":
@@ -104,6 +107,16 @@ class Config:
             k: number(data["costs"][k], k) for k in
             ("revenue_cad", "labor_cad_per_hour", "nonfuel_cad_per_km", "fixed_trip_cad")
         }
+        company = data["costs"].get("company_diesel_cad_per_l")
+        costs["company_diesel_cad_per_l"] = number(company, "company diesel price", .01) if company is not None else None
+        source = data["costs"].get("company_diesel_source")
+        if company is not None and (not isinstance(source, str) or not source.strip() or len(source.strip()) > 250):
+            raise ValueError("Enter a source for the company diesel price (maximum 250 characters).")
+        costs["company_diesel_source"] = source.strip() if company is not None else None
+        benchmark = data["costs"].get("use_public_diesel_benchmark", False)
+        if type(benchmark) is not bool:
+            raise ValueError("Choose whether to use the public diesel benchmark.")
+        costs["use_public_diesel_benchmark"] = benchmark
         fallback = data["costs"].get("diesel_fallback_cad_per_l")
         costs["diesel_fallback_cad_per_l"] = (
             number(fallback, "diesel_fallback_cad_per_l", 0.01) if fallback is not None else None
@@ -120,8 +133,8 @@ class Config:
         stop_minutes = number(data.get("pre_departure_stop_minutes", 0), "pre_departure_stop_minutes")
         policy = severity_policy(data.get("weather_severity", {}))
         pickup = Stop.load(data.get("pickup", {"coordinates": ORIGIN}),
-                           (-73.515, 45.535, -73.375, 45.665), "Pickup")
+                           PICKUP_BOUNDS, "Pickup")
         delivery = Stop.load(data.get("delivery", {"coordinates": DESTINATION}),
-                             (-73.075, 45.545, -72.855, 45.710), "Delivery")
+                             DELIVERY_BOUNDS, "Delivery")
         return cls(truck, costs, departures, start, end, timedelta(minutes=buffer_minutes),
                    stop_minutes, policy, pickup, delivery)

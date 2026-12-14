@@ -1,8 +1,16 @@
+import { watchRun } from "./run-monitor.js";
+import { shipmentWorkspace, quebecInput } from "./shipments.js";
+import { scenarioWorkspace } from "./simulations.js";
+import { fuelWorkspace } from "./fuel.js";
+import { recommendationCenter } from "./recommendations.js";
+import { fleetWorkspace } from "./fleet.js";
+
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 })[c]);
 const icons = {
+  box: '<path d="m12 3 8 4v10l-8 4-8-4V7l8-4zm0 8 8-4m-8 4L4 7m8 4v10m-4-16 8 4"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   route: '<circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6h9a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h9"/>',
   cloud: '<path d="M6 16a4 4 0 1 1 .9-7.9 5.5 5.5 0 0 1 10.5 1.6 3.2 3.2 0 1 1 .2 6.3zM9 19l-1 2m6-2-1 2"/>',
@@ -27,17 +35,46 @@ const dateFormat = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto
 const clockFormat = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto", hour: "numeric", minute: "2-digit", hour12: false });
 const date = value => value && !Number.isNaN(Date.parse(value)) ? dateFormat.format(new Date(value)) : "Unknown";
 const clock = value => value && !Number.isNaN(Date.parse(value)) ? clockFormat.format(new Date(value)) : "Unknown";
+const localDateTime = value => value && Number.isFinite(Date.parse(value)) ? `${date(value)} · ${clock(value)}` : "Unknown";
+function departureStatus(row, report = state.report) {
+  const departure = Date.parse(row.departure_local);
+  if (!Number.isFinite(departure)) return "Departure unknown";
+  return report?.archived_demo || departure <= Date.now() ? "Historical" : "Upcoming";
+}
+const departureText = (row, report) => `${localDateTime(row.departure_local)} · ${departureStatus(row, report)}`;
+const forecastTier = row => ({ hourly: "Hourly Citypage", gdps: "Extended GDPS · 6-hour windows",
+  mixed: "Hourly and extended guidance", unknown: "Unknown" }[row.weather_tier] ?? "Historical forecast");
+const forecastFreshness = row => departureStatus(row) === "Historical" ? "Historical departure"
+  : !row.weather_fresh_until ? "Freshness unknown"
+  : Date.parse(row.weather_fresh_until) <= Date.now() ? "Outdated · rerun to refresh"
+    : `Refresh by ${localDateTime(row.weather_fresh_until)} Québec time`;
+const hazardStatus = sample => sample.hazard_complete === false || sample.severity === "unknown"
+  ? (sample.flags?.length ? "Known flags · required evidence incomplete" : "Hazard exposure unknown")
+  : sample.severity === "no_flags" ? "No flags in assessed conditions" : human(sample.severity);
+const forecastFields = {
+  temperature_c: ["Temperature", " °C"], precip_mm_6h: ["Precipitation", " mm / 6 h"],
+  snow_water_mm_6h: ["Snow water equivalent", " mm / 6 h"], precip_type: ["Precipitation type", ""],
+  gust_kmh: ["Wind gust", " km/h"], visibility_km: ["Visibility", " km"]
+};
+const forecastValues = sample => Object.entries(sample.fields ?? {}).map(([key, value]) => {
+  const [label, unit] = forecastFields[key] ?? [human(key), ""];
+  return `${label} ${value == null ? "unknown" : value + unit}`;
+}).join(" · ");
 const human = value => String(value ?? "unknown").replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
 const routeColors = ["#baf18b", "#b0a8ee", "#89cbda", "#e4b383", "#cc9ec3", "#d1d1a2"];
 const color = id => routeColors[(id - 1) % routeColors.length];
 const severityColors = { low: "#cbd799", moderate: "#efc378", high: "#ec9e77", severe: "#f28f90", flagged: "#efc378", no_flags: "#c1c9c7", unknown: "#879193" };
 const state = { report: null, selected: null, runs: [], defaults: null, draft: null, live: false, job: false };
 const pages = {
+  fleet: ["Fleet", "Manage vehicle specifications, assignments and maintenance."],
+  shipments: ["Shipments", "Manage upcoming jobs and open them in the Trip Planner."],
   planner: ["Intelligent Trip Planner", "Compare route options, weather exposure and shipment economics.", "Trip Planner"],
   overview: ["Overview", "Review saved trip decisions and their supporting evidence."],
   weather: ["Weather Intelligence", "Inspect the forecast inputs shared across operational decisions."],
   roads: ["Road Intelligence", "Review road-layer coverage and potential route conflicts."],
-  finance: ["Financial Analytics", "Trace estimated shipment profit to its cost and fuel assumptions."]
+  finance: ["Financial Analytics", "Trace estimated shipment profit to its cost and fuel assumptions."],
+  fuel: ["Fuel Intelligence", "Compare company fuel costs, tank reserves and refuelling scenarios."],
+  simulations: ["What-if Analysis", "Compare hypothetical schedules, vehicles, weather and shipment economics."]
 };
 
 function roadLabel(row) {
@@ -68,14 +105,22 @@ function selectDefault(report) {
 }
 
 function select(row) {
+  const restore = document.activeElement?.id === "insight-selection";
   state.selected = row;
   render();
+  if (restore) $("insight-selection")?.focus({ preventScroll: true });
 }
 
 async function api(url, options) {
   const res = await fetch(url, options);
-  const result = await res.json();
-  if (!res.ok) throw new Error(typeof result.detail === "string" ? result.detail : "The local request failed.");
+  let valid = true;
+  const result = await res.json().catch(() => { valid = false; return null; });
+  if (!res.ok || !valid) {
+    const error = new Error(typeof result?.detail === "string" ? result.detail
+      : "The local server did not return a usable response. Check that it is running and try again.");
+    error.status = res.status;
+    throw error;
+  }
   return result;
 }
 
@@ -84,9 +129,10 @@ function notice(message) {
   $("notice").hidden = !message;
 }
 
-async function loadRun(id) {
+async function loadRun(id, scenario = null) {
   state.report = await api(`/api/runs/${encodeURIComponent(id)}`);
-  state.selected = selectDefault(state.report);
+  state.selected = state.report.comparisons.find(row =>
+    row.route === scenario?.route && row.departure_local === scenario?.departure_local) ?? selectDefault(state.report);
   needsFit = true;
   render();
 }
@@ -110,12 +156,13 @@ function renderPlanner() {
   const options = report?.comparisons ?? [];
   const verified = verifiedRows();
   $("trip-meta").innerHTML = report
-    ? `${tag("Saved run")} <span>${esc(date(report.started_utc))} · ${esc(clock(report.started_utc))} Québec</span>`
+    ? `${tag(report.archived_demo ? "Demo archive" : "Saved run")} <span>${esc(date(report.started_utc))} · ${esc(clock(report.started_utc))} Québec</span>`
     : tag("No saved run");
+  if (state.shipment) $("trip-meta").innerHTML += ` ${tag(state.shipment.reference)}`;
   $("metrics").innerHTML = [
     metric("ROUTE OPTIONS", report ? report.routes.length : "—", report ? `${options.length} route and departure scenarios` : "Awaiting comparison", "route"),
-    metric("ESTIMATED PROFIT", row ? money(row.profit_cad) : "—", row ? `Route ${row.route} · ${clock(row.departure_local)} departure` : "Shipment contribution in CAD", "chart", "money"),
-    metric("FORECAST EXPOSURE", row ? datum(row.weather_flagged_km, " km") : "—", row ? `${datum(row.weather_coverage_pct, "%")} classified coverage` : "Possible flagged distance", "cloud"),
+    metric("ESTIMATED PROFIT", row ? money(row.profit_cad) : "—", row ? `Route ${row.route} · ${departureText(row)}` : "Shipment contribution in CAD", "chart", "money"),
+    metric("FORECAST EXPOSURE", row ? datum(row.weather_flagged_km, " km") : "—", row ? `${datum(row.weather_coverage_pct, "%")} core passage coverage` : "Possible flagged distance", "cloud"),
     metric("ESTIMATED ARRIVAL", row ? clock(row.arrival_local) : "—", row ? `${clock(row.arrival_earliest_local)}–${clock(row.arrival_latest_local)} ETA window` : "Québec local time", "time")
   ].join("");
   const [label, tone] = row ? roadLabel(row) : ["Awaiting comparison", "neutral"];
@@ -129,20 +176,29 @@ function renderPlanner() {
     : "The checked constraints or source coverage were insufficient to verify a candidate.";
   $("review").innerHTML = `<div class="review-header">${icon("road")}<h2>Route review</h2></div>
     <div class="review-callout ${verified.length ? "good" : ""}"><div class="review-callout-title">${icon(verified.length ? "check" : "alert")}${callout}</div><p>${explanation}</p></div>
-    ${row ? `<div><h3>Route ${row.route} · ${clock(row.departure_local)}</h3><div class="review-status">${tag(label, tone)}${row.trade_off === "nondominated" ? "<span>Nondominated in its group</span>" : ""}</div>
+    ${row ? `<div><h3>Route ${row.route} · ${departureText(row)}</h3><div class="review-status">${tag(label, tone)}${row.trade_off === "nondominated" ? "<span>Nondominated in its group</span>" : ""}</div>
     <dl class="review-list">
       <div><dt>Delivery</dt><dd>${esc(human(row.delivery_status))}</dd></div>
       <div><dt>Road records</dt><dd>${matches} to inspect</dd></div>
-      <div><dt>Weather coverage</dt><dd>${datum(row.weather_coverage_pct, "%")}</dd></div>
+      <div><dt>Core weather coverage</dt><dd>${datum(row.weather_coverage_pct, "%")}</dd></div>
+      <div><dt>Forecast evidence</dt><dd>${esc(forecastTier(row))} · ${esc(forecastFreshness(row))}</dd></div>
+      <div><dt>Fuel scenarios</dt><dd><a id="planner-fuel" href="#fuel">Compare a refuelling stop</a></dd></div>
+      <div><dt>Business scenarios</dt><dd><button id="planner-simulation" type="button" class="button quiet small">Simulate this trip</button></dd></div>
+      ${row.vehicle_suitability ? `<div><dt>Vehicle weather screen</dt><dd>${esc(row.vehicle_suitability.status)}</dd></div>` : ""}
       <div><dt>Trip cost</dt><dd>${money(row.total_cost_cad)}</dd></div>
     </dl></div><div class="review-foot"><a class="button quiet small" href="#roads">Inspect road evidence</a></div>` : ""}`;
+  if ($("planner-simulation")) $("planner-simulation").onclick = () =>
+    openSimulation({ run_id: report.run_id, route: row.route, departure: row.departure_local });
+  if ($("planner-fuel")) $("planner-fuel").onclick = () => { fuelVehicleId = ""; };
+  $("comparisons").tabIndex = options.length ? 0 : -1;
+  $("fit").disabled = !report?.routes?.length;
   $("comparison-count").textContent = options.length ? `${options.length} scenarios from ${report.routes.length} route candidates` : "Route and departure scenarios";
   $("comparisons").innerHTML = options.length ? `<table><thead><tr>
     <th scope="col">Route</th><th scope="col">Departure</th><th scope="col">ETA</th><th scope="col">Distance</th><th scope="col">Forecast exposure</th><th scope="col">Est. profit</th><th scope="col">Road status</th>
     </tr></thead><tbody>${options.map((option, index) => {
       const [text, kind] = roadLabel(option);
-      return `<tr class="${option === row ? "selected" : ""}"><td><button class="row-button" data-row="${index}" aria-pressed="${option === row}" aria-label="Select route ${option.route} departing ${clock(option.departure_local)}"><i class="dot" style="--dot:${color(option.route)}"></i>Route ${option.route}</button></td>
-      <td>${clock(option.departure_local)}</td><td>${clock(option.arrival_local)}</td><td>${datum(option.distance_km, " km")}</td>
+      return `<tr class="${option === row ? "selected" : ""}"><td><button class="row-button" data-row="${index}" aria-pressed="${option === row}" aria-label="Select route ${option.route} departing ${localDateTime(option.departure_local)}"><i class="dot" style="--dot:${color(option.route)}"></i>Route ${option.route}</button></td>
+      <td>${localDateTime(option.departure_local)}<small class="departure-label">${departureStatus(option)}</small></td><td>${localDateTime(option.arrival_local)}</td><td>${datum(option.distance_km, " km")}</td>
       <td>${datum(option.weather_flagged_km, " km")}</td><td><strong>${money(option.profit_cad)}</strong></td><td>${tag(text, kind)}</td></tr>`;
     }).join("")}</tbody></table>` : `<p class="empty">${report ? "This run contains no route comparisons. Review the provider evidence in Overview." : "Run a live comparison or open saved results."}</p>`;
   $("comparisons").querySelectorAll("[data-row]").forEach(button => button.onclick = () => {
@@ -241,7 +297,7 @@ function renderMap() {
       const severity = sample.window_severity || (sample.coverage !== "full" ? "unknown" : sample.hours?.some(hour => hour.flags?.length) ? "flagged" : "no_flags");
       L.circleMarker(coords, { radius: 4.5, weight: 1.5, color: "#22282b",
         fillColor: severityColors[severity] ?? severityColors.unknown, fillOpacity: 1 }).addTo(weatherLayer)
-        .bindPopup(`<strong>Segment ${esc(sample.segment)} · ${clock(sample.passage_utc)}</strong><br>${esc(sample.site ?? "Forecast site unavailable")}<br>${esc(human(sample.window_severity ?? sample.coverage))} · ${esc((sample.hours ?? []).map(hour => hour.condition).join(", ") || "No matched forecast")}`);
+        .bindPopup(`<strong>Segment ${esc(sample.segment)} · ${localDateTime(sample.passage_utc)} Québec</strong><br>${esc((sample.hours ?? []).some(hour => hour.source === "GDPS") ? "GDPS gridded guidance" : sample.site ?? "Forecast site unavailable")}<br>${esc(sample.hazard_complete === false ? "Hazard exposure unknown" : human(sample.window_severity ?? sample.coverage))} · ${esc((sample.hours ?? []).map(hour => hour.condition).join(", ") || "No matched forecast")}`);
     });
   }
   if (needsFit) {
@@ -253,24 +309,44 @@ function renderMap() {
 
 const section = (title, subtitle, body) => `<article class="panel"><header class="panel-head"><div><h2>${title}</h2>${subtitle ? `<p>${subtitle}</p>` : ""}</div></header><div class="panel-body">${body}</div></article>`;
 const list = values => values?.length ? `<ul>${values.map(value => `<li>${esc(value)}</li>`).join("")}</ul>` : "<p>No items recorded.</p>";
-const dataTable = (headers, rows) => rows.length ? `<div class="table-wrap"><table><thead><tr>${headers.map(header => `<th scope="col">${esc(header)}</th>`).join("")}</tr></thead><tbody>
+const dataTable = (headers, rows) => rows.length ? `<div class="table-wrap" role="region" aria-label="${esc(headers.join(", "))}" tabindex="0"><table><thead><tr>${headers.map(header => `<th scope="col">${esc(header)}</th>`).join("")}</tr></thead><tbody>
   ${rows.map(row => `<tr>${row.map(cell => `<td>${esc(cell ?? "Unknown")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : "<p>No records available.</p>";
 
 function renderInsights(page) {
   const report = state.report;
   const row = state.selected;
-  const selection = report?.comparisons?.length ? `<select aria-label="Select route and departure" class="inline-select" id="insight-selection">
-    ${report.comparisons.map((item, i) => `<option value="${i}" ${item === row ? "selected" : ""}>Route ${item.route} · ${date(item.departure_local)} · ${clock(item.departure_local)}</option>`).join("")}</select>` : "";
+  const selection = report?.comparisons?.length ? `<label class="comparison-picker">Route and departure<select aria-label="Select route and departure" class="inline-select" id="insight-selection">
+    ${report.comparisons.map((item, i) => `<option value="${i}" ${item === row ? "selected" : ""}>Route ${item.route} · ${departureText(item)}</option>`).join("")}</select></label>` : "";
   let body = "";
+  if (page === "simulations") {
+    $("insights").innerHTML = '<div id="scenario-workspace" class="insight-stack"></div>';
+    const source = simulationTarget;
+    simulationTarget = null;
+    void scenarioUI.open(source);
+    return;
+  }
+  if (page === "fuel") {
+    $("insights").innerHTML = `<div class="insight-stack">${fuelVehicleId ? "" : selection}<div id="fuel-workspace"></div></div>`;
+    if ($("insight-selection")) $("insight-selection").onchange = event => select(report.comparisons[Number(event.target.value)]);
+    void fuelUI.open(fuelVehicleId ? null : report, fuelVehicleId ? null : row, fuelVehicleId);
+    return;
+  }
+  if (page === "overview") {
+    body = '<div id="recommendation-center"></div>' + shipmentUI.overview() + fleetUI.overview();
+  }
   if (!report) {
-    body = section("No comparison loaded", "", "<p>Choose a saved run or configure a trip.</p>");
+    body += section("No comparison loaded", "", `<p>${state.live ? "Start a new trip or open a saved comparison."
+      : "Open a saved comparison to see routes, forecasts and costs. Live comparisons require a local HeiGIT key."}</p>
+      <button type="button" class="button quiet small" id="empty-history">Open run history</button>`);
   } else if (page === "overview") {
-    body = `<div class="metrics">${[
+    body += `<div class="metrics">${[
       metric("SAVED RUNS", state.runs.length, "Local SQLite history", "history"),
       metric("CANDIDATE ROUTES", report.routes.length, "Selected run", "route"),
       metric("PILOT OPTIONS", verifiedRows().length, "Passed checked constraints", "check"),
       metric("COMPARISONS", report.comparisons.length, "Route and departure combinations", "chart")
     ].join("")}</div>`;
+    if (report.archived_demo) body += section("Keyless demonstration", "",
+      '<p>Historical routes and forecasts. Company records and prices are fictional. Road checks were unavailable in this replay.</p><p>© openrouteservice by HeiGIT · Map data © OpenStreetMap contributors · Weather data from Environment and Climate Change Canada.</p>');
     body += section("Run evidence", `${date(report.started_utc)} · ${clock(report.started_utc)} Québec`,
       `<p>SQLite record in <code>${esc(report.database)}</code></p>
       ${list(report.issues)}
@@ -280,6 +356,8 @@ function renderInsights(page) {
   } else if (page === "weather") {
     const bands = row.weather_km_by_severity ?? {};
     body = section("Forecast exposure", "Advisory estimate for the selected route and departure",
+      `<p>${esc(forecastTier(row))} · ${esc(forecastFreshness(row))}</p>
+       <p>Missing required hazard fields leave exposure unknown. The timeline shows where evidence is available.</p>` +
       dataTable(["Metric", "Result"], [
         ["Possible flagged distance", datum(row.weather_flagged_km, " km")],
         ["Nominal passage flags", datum(row.weather_nominal_flagged_km, " km")],
@@ -287,9 +365,24 @@ function renderInsights(page) {
         ["Unclassified or uncovered distance", datum(row.weather_unknown_km, " km")],
         ...Object.entries(bands).map(([name, km]) => [`${human(name)} severity`, datum(km, " km")])
       ]));
-    body += section("Passage forecasts", "City forecast conditions matched to projected passage windows",
-      dataTable(["Piece", "Québec ETA", "Forecast location", "Coverage", "Matched conditions"], (row.weather_segments ?? [])
-        .map(s => [s.segment, clock(s.passage_utc), s.site, human(s.coverage), s.hours?.map(h => h.condition).join(", ") || "Unknown"])));
+    const windows = (report.favorable_windows ?? []).filter(window => Date.parse(window.fresh_until) > Date.now()
+      && window.departures_local.some(value => Date.parse(value) > Date.now()));
+    body += section("Favorable tested departures", "Road and delivery checks apply before comparing weather",
+      windows.length ? dataTable(["Route", "Forecast", "Departure samples", "Reason"], windows.map(window => [
+        window.route, forecastTier({ weather_tier: window.tier }),
+        window.departures_local.filter(value => Date.parse(value) > Date.now()).map(localDateTime).join(", ") || "Departures passed",
+        window.reason
+      ])) : "<p>No current favorable window was identified among comparable departures. See the individual timelines and coverage gaps.</p>");
+    body += section("Passage timeline", "Québec time · GDPS uses six-hour intervals and a 15 km grid. Numeric visibility is unavailable.",
+      dataTable(["Piece / ETA", "Matched interval", "Forecast source / issued", "Exposure", "Fields"], (row.weather_segments ?? [])
+        .flatMap(segment => segment.hours?.length ? segment.hours.map(sample => [
+          `${segment.segment} · ${localDateTime(segment.passage_utc)}`,
+          sample.from_utc ? `${localDateTime(sample.from_utc)} → ${localDateTime(sample.to_utc)}` : localDateTime(sample.valid_utc),
+          sample.source === "GDPS" ? `GDPS · ${localDateTime(sample.issued_utc)} · +${sample.lead_hours} h lead · period ends ${localDateTime(sample.valid_utc)}`
+            : `${segment.site ?? "Citypage"} · ${localDateTime(sample.issued_utc ?? segment.issued_utc)}`,
+          `${hazardStatus(sample)}${(sample.hazard_complete === false && !sample.flags?.length) || (sample.source === "GDPS" && sample.severity === "no_flags") ? "" : ` · ${sample.condition}`} · Core coverage ${human(segment.coverage)}`,
+          forecastValues(sample) || "Condition text"
+        ]) : [[`${segment.segment} · ${localDateTime(segment.passage_utc)}`, "Unknown", "Unavailable", "Missing", "Unknown"]])));
   } else if (page === "roads") {
     const stages = report.routing_attempts ?? [{ mode: "initial", road_source_coverage: report.road_source_coverage ?? {} }];
     body = section("Verification status", "", `<p>${tag(...roadLabel(row))} ${verifiedRows().length ? "" : "No verified option for this run."}</p>
@@ -305,7 +398,7 @@ function renderInsights(page) {
           human(m.classification), m.timing_note ?? "Review before dispatch."
         ])
       ]));
-    body += section("Routing attempts and coverage", "",
+    body += section("Routing attempts and coverage", "Automatic rerouting is experimental. HeiGIT accepted a live avoidance polygon. A distinct automatic reroute has yet to be demonstrated.",
       dataTable(["Attempt", "Trucking layer", "Warning layer", "Outcome"], stages.map(a => [
         human(a.mode), human(a.road_source_coverage?.aq_camion?.status),
         human(a.road_source_coverage?.evenements?.status),
@@ -315,18 +408,38 @@ function renderInsights(page) {
     const fuel = report.diesel;
     const explanation = fuel?.kind === "published_posted_average"
       ? `Published ${esc(fuel.region)} posted average · ${esc(fuel.observed_on)} · ${fuel.cad_per_l.toFixed(3)} CAD/L`
+      : fuel?.kind === "company_reported"
+        ? `Company diesel price · ${esc(fuel.source)} · ${fuel.cad_per_l.toFixed(3)} CAD/L`
       : fuel ? `Configured diesel assumption · ${fuel.cad_per_l.toFixed(3)} CAD/L` : "Diesel price unavailable";
     body = section("Shipment economics", "Estimated shipment contribution in Canadian dollars",
-      `<p>${explanation}</p>${dataTable(["Component", "Estimate"], [
+      `<p>${explanation}</p><button type="button" id="finance-simulation" class="button quiet small">Test this trip in What-if Analysis</button>${dataTable(["Component", "Estimate"], [
         ["Shipment revenue", money(row.revenue_cad)], ["Fuel volume", datum(row.fuel_l, " L")],
         ["Fuel expense", money(row.fuel_cad)], ["Labor", money(row.labor_cad)],
         ["Non-fuel distance cost", money(row.nonfuel_distance_cad)], ["Fixed trip costs", money(row.fixed_trip_cad)],
         ["Total trip cost", money(row.total_cost_cad)], ["Estimated profit", money(row.profit_cad)]
       ])}`);
     body += section("Weather context", "Shared assessment for the same scenario",
-      `<p>${esc(datum(row.weather_flagged_km, " km"))} possible forecast exposure · ${esc(datum(row.weather_coverage_pct, "%"))} classified coverage.</p><p>Base profit uses configured trip costs and the routing estimate. Weather-driven delays and idling are outside this calculation.</p>`);
+      `<p>${esc(datum(row.weather_flagged_km, " km"))} possible forecast exposure · ${esc(datum(row.weather_coverage_pct, "%"))} core passage coverage · ${esc(forecastTier(row))} · ${esc(forecastFreshness(row))}.</p><p>Base profit uses configured trip costs and the routing estimate. Weather-driven delays and idling are outside this calculation.</p>`);
+  }
+  if (page === "finance") body += (report && row ? '<div id="fuel-finance"></div>' : "") + fleetUI.analytics();
+  if (page === "roads" && row && report?.inputs?.vehicle_context) {
+    const vehicle = report.inputs.vehicle_context;
+    body += section("Vehicle restrictions", "Specifications recorded for this comparison", `
+      <p>${esc(vehicle.unit)} · Estimated loaded gross ${esc(report.inputs.truck.weight_t)} t · Maximum gross ${esc(vehicle.max_gross_kg)} kg.</p>
+        <p>Recorded axle layout · ${esc(vehicle.axle_layout || "Unknown")}</p>
+      ${vehicle.weight_notes ? `<p>Manual note for review · ${esc(vehicle.weight_notes)}</p>` : ""}
+      ${row.vehicle_suitability ? `<p>Weather suitability · ${esc(row.vehicle_suitability.status)}. ${esc(row.vehicle_suitability.reason)}</p>` : ""}`);
   }
   $("insights").innerHTML = `<div class="insight-stack">${page === "overview" ? "" : selection}${body}</div>`;
+  if ($("empty-history")) $("empty-history").onclick = openHistory;
+  if ($("finance-simulation")) $("finance-simulation").onclick = () =>
+    openSimulation({ run_id: report.run_id, route: row.route, departure: row.departure_local });
+  if ($("fuel-finance")) void fuelUI.finances($("fuel-finance"), report, row);
+  if (page === "overview") {
+    shipmentUI.bindOverview();
+    recommendations.render();
+    void recommendations.refresh();
+  }
   if ($("insight-selection")) $("insight-selection").onchange = event => select(report.comparisons[Number(event.target.value)]);
 }
 
@@ -334,6 +447,7 @@ function render() {
   const key = location.hash.slice(1);
   const page = Object.hasOwn(pages, key) ? key : "planner";
   const [title, description, crumb] = pages[page];
+  $("workspace-nav").value = page;
   $("page-title").textContent = title;
   $("page-description").textContent = description;
   $("breadcrumb").textContent = crumb ?? title;
@@ -343,8 +457,17 @@ function render() {
     else link.removeAttribute("aria-current");
   });
   $("planner").hidden = page !== "planner";
-  $("insights").hidden = page === "planner";
+  $("shipments").hidden = page !== "shipments";
+  $("fleet").hidden = page !== "fleet";
+  $("insights").hidden = ["planner", "shipments", "fleet"].includes(page);
+  const action = { shipments: ["box", "New shipment", () => shipmentUI.edit()],
+    fleet: ["road", "New vehicle", () => fleetUI.edit()] }[page] ?? ["sliders", "Configure trip", openEditor];
+  $("edit").innerHTML = icon(action[0]) + action[1];
+  $("edit").disabled = !state.defaults;
+  $("edit").onclick = action[2];
   if (page === "planner") renderPlanner();
+  else if (page === "shipments") shipmentUI.render();
+  else if (page === "fleet") fleetUI.render();
   else renderInsights(page);
 }
 
@@ -374,9 +497,16 @@ function stopFields(label, name, stop) {
 function openEditor() {
   if (!state.defaults) return;
   const draft = state.draft ?? state.defaults;
-  $("form-fields").innerHTML = stopFields("Pickup · Boucherville", "pickup", draft.pickup)
-    + stopFields("Delivery · Saint-Hyacinthe", "delivery", draft.delivery)
-    + fieldset("Schedule · Québec local time", `<div class="wide fields" id="departure-fields">
+  const linked = state.shipment;
+  const vehicle = state.vehicle;
+  $("editor-title").textContent = linked ? `Analyze ${linked.reference}` : "Configure trip";
+  $("form-fields").innerHTML = (linked ? fieldset("Shipment inputs",
+    `<p class="wide">${esc(linked.pickup_label)} → ${esc(linked.delivery_label)}<br>
+    Cargo ${esc(linked.cargo_kg)} kg · Revenue ${money(linked.revenue_cad)} CAD<br>
+    Earliest pickup ${date(linked.pickup_at)} ${clock(linked.pickup_at)} · Deadline ${date(linked.deadline)} ${clock(linked.deadline)}</p>`
+  ) : stopFields("Pickup · Boucherville", "pickup", draft.pickup)
+    + stopFields("Delivery · Saint-Hyacinthe", "delivery", draft.delivery))
+    + fieldset("Schedule · Québec local time", `<p class="wide">Compare 2–10 departure times across the next seven days. Later departures use broader forecast periods where available.</p><div class="wide fields" id="departure-fields">
         ${draft.departures.map((value, i) => input(`Departure ${i + 1}`, "departure", value, "datetime-local", "required")).join("")}</div>
         <button class="button quiet small" type="button" id="add-departure">Add departure</button>
         <button class="button quiet small" type="button" id="remove-departure">Remove last departure</button>
@@ -384,13 +514,24 @@ function openEditor() {
         ${input("Delivery window closes", "delivery-end", draft.delivery_window[1], "datetime-local", "required")}
         ${numeric("ETA buffer (min)", "eta", draft.eta_buffer_minutes)}
         ${numeric("Pre-trip stop (min)", "stop", draft.pre_departure_stop_minutes)}`)
-    + fieldset("Five-axle truck", truckFields.map(([label, name]) => numeric(label, name, draft.truck[name], "step=any min=.01 required")).join("")
+    + fieldset("Five-axle truck", (vehicle
+      ? `<p class="wide">${esc(vehicle.unit)} · ${esc(vehicle.manufacturer)} ${esc(vehicle.model)}<br>
+         ${vehicle.length_m} × ${vehicle.width_m} × ${vehicle.height_m} m · ${vehicle.tare_kg} kg tare · ${vehicle.max_payload_kg} kg maximum payload<br>
+         ${vehicle.liters_per_100km} L/100 km · ${vehicle.max_axle_load_t} t maximum axle load</p>`
+         + (linked ? "" : numeric("Cargo weight (kg)", "vehicle-cargo", draft.vehicle_cargo_kg ?? 0))
+      : truckFields.map(([label, name]) => numeric(label, name, draft.truck[name], "step=any min=.01 required")).join(""))
       + `<label class="check"><input type="checkbox" name="hazmat" ${draft.truck.hazmat ? "checked" : ""}> Hazardous materials</label>`)
-    + fieldset("Shipment economics", costFields.map(([label, name]) => numeric(label, name, draft.costs[name])).join("")
-      + numeric("Fallback diesel (CAD/L)", "diesel", draft.costs.diesel_fallback_cad_per_l, "step=any min=.01 placeholder='Use published price only'"),
-    "Estimates use the inputs below. The published Montérégie diesel average takes precedence when usable.");
+    + fieldset("Shipment economics", costFields.filter(([, name]) => name === "revenue_cad" ? !linked : !vehicle)
+      .map(([label, name]) => numeric(label, name, draft.costs[name])).join("")
+      + (vehicle ? `<p class="wide">${money(vehicle.labor_cad_per_hour)}/h labor · ${money(vehicle.nonfuel_cad_per_km + vehicle.maintenance_cad_per_km)}/km operating and maintenance · ${money(vehicle.fixed_trip_cad)} fixed</p>` : "")
+      + numeric("Company diesel price (CAD/L)", "company-diesel", draft.costs.company_diesel_cad_per_l, "step=any min=.01")
+      + input("Company price source", "company-diesel-source", draft.costs.company_diesel_source, "text", "maxlength=250")
+      + numeric("Explicit fallback assumption (CAD/L)", "diesel", draft.costs.diesel_fallback_cad_per_l, "step=any min=.01")
+      + `<label class="check"><input type="checkbox" name="public-diesel" ${draft.costs.use_public_diesel_benchmark ? "checked" : ""}>
+          Optional published Montérégie benchmark</label>`,
+      "An entered company price takes precedence. An assigned vehicle can supply its saved company price and consumption.");
   const form = $("trip-form");
-  for (const name of ["pickup", "delivery"]) {
+  for (const name of linked ? [] : ["pickup", "delivery"]) {
     form.elements.namedItem(`${name}-access`).onchange = e => {
       $(`${name}-evidence`).hidden = e.target.value !== "local_service";
     };
@@ -403,7 +544,9 @@ function openEditor() {
     if ($("departure-fields").children.length > 2) $("departure-fields").lastElementChild.remove();
   };
   $("form-status").textContent = state.live ? "" : "Live runs need a HeiGIT key in the local server environment.";
-  $("submit-trip").disabled = !state.live || state.job;
+  const unsupported = vehicle && (vehicle.archived || vehicle.availability !== "Available" || vehicle.axles !== 5 || vehicle.fuel_type !== "Diesel");
+  if (unsupported) $("form-status").textContent = "This vehicle is unavailable or outside the five-axle diesel pilot.";
+  $("submit-trip").disabled = !state.live || state.job || unsupported;
   $("editor").showModal();
 }
 
@@ -412,7 +555,7 @@ function formInputs(form) {
   const value = name => fields.get(name);
   const num = name => Number(value(name));
   const stops = {};
-  for (const name of ["pickup", "delivery"]) {
+  for (const name of state.shipment ? [] : ["pickup", "delivery"]) {
     const access = value(`${name}-access`);
     stops[name] = { coordinates: [num(`${name}-lon`), num(`${name}-lat`)], access };
     if (access === "local_service") stops[name].evidence = {
@@ -421,13 +564,98 @@ function formInputs(form) {
     };
   }
   return {
+    ...(state.shipment ? { shipment_id: state.shipment.id, shipment_planning_version: state.shipment.planning_version } : {}),
+    ...(state.vehicle ? { vehicle_id: state.vehicle.id, vehicle_version: state.vehicle.version,
+      vehicle_cargo_kg: state.shipment ? state.shipment.cargo_kg : num("vehicle-cargo") } : {}),
     ...stops, departures: fields.getAll("departure"), delivery_window: [value("delivery-start"), value("delivery-end")],
     eta_buffer_minutes: num("eta"), pre_departure_stop_minutes: num("stop"),
     truck: { axles: 5, hazmat: fields.has("hazmat"), ...Object.fromEntries(truckFields.map(([, name]) => [name, num(name)])) },
     costs: { ...Object.fromEntries(costFields.map(([, name]) => [name, num(name)])),
-      diesel_fallback_cad_per_l: value("diesel") === "" ? null : num("diesel") },
+      diesel_fallback_cad_per_l: value("diesel") === "" ? null : num("diesel"),
+      company_diesel_cad_per_l: value("company-diesel") === "" ? null : num("company-diesel"),
+      company_diesel_source: value("company-diesel-source"), use_public_diesel_benchmark: fields.has("public-diesel") },
     weather_severity: state.draft?.weather_severity ?? state.defaults.weather_severity
   };
+}
+
+let pendingJob = null;
+let monitoring = false;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function rememberJob(id) {
+  pendingJob = id;
+  state.job = Boolean(id);
+  try {
+    if (id) sessionStorage.setItem("freight.pending-run", id);
+    else sessionStorage.removeItem("freight.pending-run");
+  } catch { /* The in-page status still works when browser storage is unavailable. */ }
+}
+
+function runMessage(message, actions = [], busy = false) {
+  const container = $("run-progress");
+  container.hidden = !message;
+  container.classList.toggle("working", busy);
+  if ($("run-message").textContent !== message) $("run-message").textContent = message;
+  const panel = $("run-actions");
+  panel.replaceChildren();
+  for (const [label, callback] of actions) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button quiet small";
+    button.textContent = label;
+    button.onclick = callback;
+    panel.append(button);
+  }
+}
+
+async function monitorRun() {
+  const id = pendingJob;
+  if (!id || monitoring) return;
+  monitoring = true;
+  runMessage("Checking run status…", [], true);
+  try {
+    const job = await watchRun(() => api(`/api/jobs/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(8000) }),
+      { onProgress: message => runMessage(message, [], true), sleep });
+    if (job.status === "paused") {
+      runMessage(job.reason === "slow" ? "The comparison is still running. You can keep browsing and check again."
+        : "The server could not be reached. The comparison may still be running.", [["Check run status", monitorRun]]);
+      return;
+    }
+    rememberJob(null);
+    if (job.status === "missing") {
+      try { await bootstrap(); } catch { /* History may be unavailable until the server returns. */ }
+      runMessage("Run status is unavailable, possibly after a server restart. Check history before starting again.",
+        [["Open run history", openHistory]]);
+      return;
+    }
+    if (job.status !== "complete") {
+      runMessage(job.message ?? "The comparison could not finish. Check Run history or review the trip inputs.",
+        [["Review trip inputs", openEditor], ["Open run history", openHistory]]);
+      return;
+    }
+    await bootstrap();
+    await Promise.all([shipmentUI.refresh(), fleetUI.refresh()]);
+    const openSaved = async () => {
+      try {
+        await loadRun(job.run_id);
+        location.hash = "planner";
+        runMessage(job.shipment_linked === false ? "Run saved. The shipment changed before the result could be linked."
+          : state.report.comparisons.length ? "" : (state.report.issues?.[0] ?? "No route comparisons were returned."),
+          state.report.comparisons.length ? [] : [["Review trip inputs", openEditor]]);
+      } catch {
+        runMessage("The run was saved, but the report could not be opened. Try Run history.",
+          [["Open run history", openHistory]]);
+      }
+    };
+    if (!location.hash || location.hash === "#planner") await openSaved();
+    else runMessage("The comparison finished. Open the result when ready.", [["Open comparison", openSaved]]);
+  } catch {
+    runMessage("The comparison status could not be refreshed. Check Run history for the saved result.",
+      [["Open run history", openHistory], ...(pendingJob ? [["Check run status", monitorRun]] : [])]);
+  } finally {
+    monitoring = false;
+    $("submit-trip").disabled = !state.live || state.job;
+  }
 }
 
 async function submitTrip(event) {
@@ -440,34 +668,36 @@ async function submitTrip(event) {
     state.draft = formInputs(event.currentTarget);
     const { job_id } = await api("/api/runs", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(state.draft) });
+    rememberJob(job_id);
     $("editor").close();
-    notice("Running live comparison. Provider requests and route checks may take several minutes.");
-    let job;
-    do {
-      await new Promise(resolve => setTimeout(resolve, 1800));
-      job = await api(`/api/jobs/${job_id}`);
-    } while (job.status === "running");
-    if (job.status !== "complete") throw new Error(job.message);
-    await bootstrap();
-    await loadRun(job.run_id);
-    location.hash = "planner";
-    notice(state.report.comparisons.length ? "" : (state.report.issues?.[0] ?? "No comparisons were returned."));
   } catch (error) {
-    if ($("editor").open) $("form-status").textContent = error.message;
-    else notice(error.message);
-  } finally {
     state.job = false;
+    $("form-status").textContent = error.message;
     $("submit-trip").disabled = !state.live;
+    return;
   }
+  await monitorRun();
 }
 
-function openHistory() {
+async function openHistory() {
+  const dialog = $("history-dialog");
+  if (dialog.open) return;
+  $("run-list").innerHTML = "<p class='empty' role='status'>Loading saved comparisons…</p>";
+  dialog.showModal();
+  let historyUnavailable = false;
+  try { await bootstrap(); } catch { historyUnavailable = true; }
+  if (!dialog.open) return;
   $("run-list").innerHTML = state.runs.length ? state.runs.map(run => `<button type="button" class="history-row" data-run="${esc(run.id)}">
     <span>${date(run.started_utc)} · ${clock(run.started_utc)}<small>${esc(run.database)}</small></span>
     ${tag(run.comparisons ? `${run.comparisons} comparisons` : "No route comparisons")}</button>`
-  ).join("") : "<p class='empty'>No saved comparisons were found in the local data directory.</p>";
+  ).join("") : `<p class="empty">${historyUnavailable
+    ? "Run history is unavailable. Check the local server and try again."
+    : "No saved comparisons yet. Configure a live trip or start the keyless demo."}</p>`;
   $("run-list").querySelectorAll("[data-run]").forEach(button => button.onclick = async () => {
     try {
+      state.shipment = null;
+      state.vehicle = null;
+      state.draft = null;
       await loadRun(button.dataset.run);
       $("history-dialog").close();
       location.hash = "planner";
@@ -477,21 +707,121 @@ function openHistory() {
       notice(error.message);
     }
   });
-  $("history-dialog").showModal();
 }
 
-$("edit").onclick = openEditor;
+function openShipmentPlan(shipment) {
+  const pickup = Date.parse(shipment.pickup_at);
+  const deadline = Date.parse(shipment.deadline);
+  const first = Math.max(pickup, Math.ceil((Date.now() + 60_000) / 60_000) * 60_000);
+  const later = Math.min(first + 3600_000, deadline - 60_000);
+  state.shipment = shipment;
+  state.vehicle = fleetUI.list().find(vehicle => vehicle.id === shipment.vehicle_id) ?? null;
+  state.draft = { ...state.defaults, departures: [quebecInput(first), later > first ? quebecInput(later) : ""],
+    delivery_window: [quebecInput(pickup), quebecInput(deadline)] };
+  openEditor();
+}
+
+const shipmentUI = shipmentWorkspace({ api, esc, tag, date, clock, money, section, input, numeric, fieldset,
+  defaults: () => state.defaults, vehicles: () => fleetUI.list(), refreshFleet: () => fleetUI.refresh(),
+  openPlan: openShipmentPlan, openFuel: openVehicleFuel,
+  simulate: item => openSimulation({ shipment_id: item.id }), openRun: async (id, page = "planner", scenario = null) => {
+    state.shipment = null;
+    state.vehicle = null;
+    state.draft = null;
+    fuelVehicleId = "";
+    await loadRun(id, scenario);
+    location.hash = page;
+  } });
+
+const fleetUI = fleetWorkspace({ api, esc, tag, date, clock, money, section, input, numeric, fieldset, dataTable,
+  refreshShipments: () => shipmentUI.refresh(), openFuel: vehicle => openVehicleFuel(vehicle.id), openPlan: vehicle => {
+    state.shipment = null;
+    state.vehicle = vehicle;
+    state.draft = null;
+    openEditor();
+  } });
+
+let fuelVehicleId = "";
+const fuelUI = fuelWorkspace({ api, esc, section, dataTable, money, tag, dateTime: localDateTime,
+  quebecInput, vehicles: () => fleetUI.list() });
+
+function openVehicleFuel(id) {
+  fuelVehicleId = id;
+  location.hash = "fuel";
+  render();
+}
+
+document.querySelector('[data-page="fuel"]').addEventListener("click", () => {
+  fuelVehicleId = "";
+  if (location.hash === "#fuel") render();
+});
+
+let simulationTarget = null;
+const scenarioUI = scenarioWorkspace({
+  api, esc, section, dataTable, money, dateTime: localDateTime, quebecInput,
+  runs: () => state.runs, vehicles: () => fleetUI.list(), shipments: () => shipmentUI.list(),
+  openRun: async (id, row) => {
+    await loadRun(id, row);
+    location.hash = "planner";
+  }
+});
+
+function openSimulation(source) {
+  simulationTarget = source;
+  if (location.hash === "#simulations") render();
+  else location.hash = "simulations";
+}
+
+const recommendations = recommendationCenter({
+  api, esc, section, tag, localDateTime,
+  openShipment: async id => { await shipmentUI.refresh(); shipmentUI.open(id); },
+  openVehicle: async id => { await fleetUI.refresh(); fleetUI.open(id); },
+  openRun: async target => {
+    state.shipment = null;
+    state.vehicle = null;
+    state.draft = null;
+    fuelVehicleId = "";
+    await loadRun(target.run_id, target);
+    location.hash = target.page ?? "planner";
+  }
+});
+
+$("editor").addEventListener("close", () => {
+  if (!state.job) { state.shipment = null; state.vehicle = null; state.draft = null; }
+});
 $("history").onclick = openHistory;
 $("fit").onclick = fitRoutes;
 $("show-weather").onchange = renderMap;
 $("trip-form").onsubmit = submitTrip;
 document.querySelectorAll("[data-close]").forEach(button => button.onclick = () => button.closest("dialog").close());
-window.addEventListener("hashchange", render);
+$("workspace-nav").replaceChildren(...Array.from(document.querySelectorAll("nav [data-page]"), link =>
+  new Option(link.textContent.trim(), link.dataset.page)));
+$("workspace-nav").onchange = event => { location.hash = event.target.value; };
+document.querySelector(".skip-link").onclick = event => {
+  event.preventDefault();
+  $("page-title").focus();
+};
+window.addEventListener("hashchange", () => {
+  render();
+  $("page-title").focus({ preventScroll: true });
+  $("page-title").scrollIntoView({ block: "nearest" });
+});
+window.addEventListener("focus", () => {
+  const page = location.hash.slice(1);
+  if (state.report && ["weather", "finance"].includes(page)) renderInsights(page);
+  if (page === "overview") void recommendations.refresh();
+});
+window.setInterval(() => {
+  if (!document.hidden && location.hash === "#overview") void recommendations.refresh();
+}, 60_000);
 try {
   await bootstrap();
+  await Promise.all([shipmentUI.refresh(), fleetUI.refresh()]);
   const recent = state.runs.find(run => run.comparisons > 0) ?? state.runs[0];
   if (recent) await loadRun(recent.id);
   else render();
+  try { rememberJob(sessionStorage.getItem("freight.pending-run")); } catch { /* Watching is optional on reload. */ }
+  if (pendingJob) void monitorRun();
 } catch (error) {
   render();
   notice(error.message);

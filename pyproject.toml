@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "freight-intelligence"
-version = "0.1.0"
+version = "1.0.0"
 description = "Freight trip planning and decision support for Québec trucking companies"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -21,4 +21,4 @@ web = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-freight_intelligence = ["static/*", "static/vendor/*", "static/vendor/images/*"]
+freight_intelligence = ["static/*", "static/vendor/*", "static/vendor/images/*", "demo_data/*.json"]

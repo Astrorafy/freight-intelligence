@@ -25,6 +25,9 @@
     "labor_cad_per_hour": 40.0,
     "nonfuel_cad_per_km": 0.35,
     "fixed_trip_cad": 30.0,
+    "company_diesel_cad_per_l": null,
+    "company_diesel_source": null,
+    "use_public_diesel_benchmark": false,
     "diesel_fallback_cad_per_l": null
   }
 }

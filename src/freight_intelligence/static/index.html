@@ -11,26 +11,35 @@
   <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#page-title">Skip to workspace content</a>
   <aside class="sidebar">
     <a class="brand" href="#overview"><span class="brand-icon" aria-hidden="true"></span><span>Freight<span class="brand-light"> Intelligence</span><small>QUÉBEC OPERATIONS</small></span></a>
     <div class="side-label">WORKSPACE</div>
     <nav aria-label="Main navigation">
       <a href="#overview" data-page="overview" data-icon="grid">Overview</a>
+      <a href="#shipments" data-page="shipments" data-icon="box">Shipments</a>
+      <a href="#fleet" data-page="fleet" data-icon="road">Fleet</a>
       <a href="#planner" data-page="planner" data-icon="route">Intelligent Trip Planner</a>
       <a href="#weather" data-page="weather" data-icon="cloud">Weather Intelligence</a>
       <a href="#roads" data-page="roads" data-icon="road">Road Intelligence</a>
+      <a href="#fuel" data-page="fuel" data-icon="chart">Fuel Intelligence</a>
       <a href="#finance" data-page="finance" data-icon="chart">Financial Analytics</a>
+      <a href="#simulations" data-page="simulations" data-icon="sliders">What-if Analysis</a>
     </nav>
+    <label class="mobile-workspace">Workspace<select id="workspace-nav" aria-label="Workspace"></select></label>
     <div class="sidebar-bottom"><span class="workspace-icon" aria-hidden="true">QC</span><span>Québec pilot<small>Local workspace</small></span></div>
   </aside>
   <main class="workspace">
     <div class="topbar"><span class="breadcrumb">Workspace <span>/</span> <strong id="breadcrumb">Trip Planner</strong></span><div class="top-actions"><span class="connection" id="connection"></span><button class="button quiet" id="history" data-icon="history">Run history</button></div></div>
     <div class="content">
       <header class="page-header">
-        <div><h1 id="page-title">Intelligent Trip Planner</h1><p id="page-description">Compare route options, weather exposure and shipment economics.</p></div>
-        <button class="button primary" id="edit" data-icon="sliders">Configure trip</button>
+        <div><h1 id="page-title" tabindex="-1">Intelligent Trip Planner</h1><p id="page-description">Compare route options, weather exposure and shipment economics.</p></div>
+        <button class="button primary" id="edit" data-icon="sliders" disabled>Configure trip</button>
       </header>
       <p id="notice" class="notice" role="status" hidden></p>
+      <div id="run-progress" class="notice run-progress" hidden>
+        <p id="run-message" role="status"></p><div class="shipment-actions" id="run-actions"></div>
+      </div>
       <section id="planner" aria-label="Trip comparison">
         <div class="trip-bar"><div class="trip-icon" data-icon="route"></div><div><span class="trip-label">PILOT CORRIDOR</span><h2 id="corridor">Boucherville <span>→</span> Saint-Hyacinthe</h2></div><div class="trip-meta" id="trip-meta"></div></div>
         <div class="metrics" id="metrics" aria-label="Selected comparison metrics"></div>
@@ -44,10 +53,12 @@
         </div>
         <section class="panel comparison-panel" aria-labelledby="comparison-title">
           <header class="panel-head"><div><h2 id="comparison-title">Compare options</h2><p id="comparison-count">Route and departure scenarios</p></div><span class="tag neutral">Times in Québec</span></header>
-          <div class="table-wrap" id="comparisons"></div>
+          <div class="table-wrap" id="comparisons" role="region" aria-label="Route comparison table"></div>
         </section>
       </section>
       <section id="insights" hidden></section>
+      <section id="shipments" aria-label="Shipment management" hidden></section>
+      <section id="fleet" aria-label="Fleet management" hidden></section>
       <footer class="footer"><span>Freight Intelligence</span><span>Québec corridor pilot</span></footer>
     </div>
   </main>
@@ -55,12 +66,26 @@
     <form id="trip-form">
       <header class="dialog-header"><div><h2 id="editor-title">Configure trip</h2><p>Five-axle tractor-trailer · Québec pilot corridor</p></div><button type="button" class="button quiet icon-button" data-close aria-label="Close trip configuration">×</button></header>
       <div class="dialog-body" id="form-fields"></div>
-      <footer class="dialog-footer"><p id="form-status" role="status"></p><button type="button" class="button quiet" data-close>Cancel</button><button type="submit" class="button primary" id="submit-trip" data-icon="play">Run comparison</button></footer>
+      <footer class="dialog-footer"><p id="form-status" role="status"></p><button type="button" class="button quiet" data-close>Close</button><button type="submit" class="button primary" id="submit-trip" data-icon="play">Run comparison</button></footer>
     </form>
   </dialog>
   <dialog id="history-dialog" aria-labelledby="history-title">
     <header class="dialog-header"><div><h2 id="history-title">Run history</h2><p>Saved SQLite comparisons</p></div><button type="button" class="button quiet icon-button" data-close aria-label="Close history">×</button></header>
     <div class="dialog-body" id="run-list"></div>
+  </dialog>
+  <dialog id="shipment-editor" aria-labelledby="shipment-title">
+    <form id="shipment-form">
+      <header class="dialog-header"><div><h2 id="shipment-title">New shipment</h2><p>Shipment status is assigned manually.</p></div><button type="button" class="button quiet icon-button" data-close aria-label="Close shipment editor">×</button></header>
+      <div class="dialog-body" id="shipment-fields"></div>
+      <footer class="dialog-footer"><p id="shipment-error" role="status"></p><button type="button" class="button quiet" data-close>Close</button><button type="submit" class="button primary">Save shipment</button></footer>
+    </form>
+  </dialog>
+  <dialog id="fleet-editor" aria-labelledby="fleet-title">
+    <form id="fleet-form">
+      <header class="dialog-header"><div><h2 id="fleet-title">New vehicle</h2><p>Fleet records are entered locally.</p></div><button type="button" class="button quiet icon-button" data-close aria-label="Close fleet editor">×</button></header>
+      <div class="dialog-body" id="fleet-fields"></div>
+      <footer class="dialog-footer"><p id="fleet-error" role="status"></p><button type="button" class="button quiet" data-close>Close</button><button type="submit" class="button primary">Save</button></footer>
+    </form>
   </dialog>
 </body>
 </html>

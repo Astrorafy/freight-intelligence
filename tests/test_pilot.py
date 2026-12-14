@@ -28,7 +28,7 @@ TRUCK = {"axles": 5, "weight_t": 35, "max_axle_load_t": 9, "length_m": 21,
          "width_m": 2.6, "height_m": 4.1, "hazmat": False, "local_delivery": False,
          "liters_per_100km": 35}
 COSTS = {"revenue_cad": 400, "labor_cad_per_hour": 40, "nonfuel_cad_per_km": .35,
-         "fixed_trip_cad": 30, "diesel_fallback_cad_per_l": 2.25}
+         "fixed_trip_cad": 30, "diesel_fallback_cad_per_l": 2.25, "use_public_diesel_benchmark": True}
 CONFIG = Config(TRUCK, COSTS, (NOW + timedelta(hours=1), NOW + timedelta(hours=3)),
                 NOW + timedelta(hours=1), NOW + timedelta(hours=3), timedelta(minutes=10), 0)
 DIESEL = {"cad_per_l": 2, "kind": "test"}
@@ -218,6 +218,12 @@ class ComparisonTests(unittest.TestCase):
         self.assertIsNone(row["profit_cad"])
         self.assertEqual(row["road_status"], "review")
 
+    def test_manual_vehicle_weight_notes_require_road_review(self):
+        config = replace(CONFIG, vehicle_context={"weight_notes": "Confirm seasonal bridge limit."})
+        row = compare(self.route, CONFIG.departures[0], config, DIESEL, self.sites, ([], [], 100), True)
+        self.assertEqual(row["road_status"], "review")
+        self.assertTrue(any("manual vehicle weight" in gap for gap in row["gaps"]))
+
     def test_different_hazards_remain_a_trade_off(self):
         base = compare(self.route, CONFIG.departures[0], CONFIG, DIESEL, self.sites, ([], [], 100), True)
         snow = {**base, "weather_flagged_km": 10, "weather_km_by_hazard": {"snow": 10},
@@ -395,7 +401,9 @@ class PipelineTests(unittest.TestCase):
             Providers, "fetch", side_effect=ProviderError("offline test")
         ):
             path = Path(directory)
-            report = run(CONFIG, path / "pilot.sqlite", path, None, NOW)
+            stages = []
+            report = run(CONFIG, path / "pilot.sqlite", path, None, NOW, progress=stages.append)
+            self.assertEqual(stages, ["routing_and_roads", "weather_and_prices", "comparison", "saving"])
             self.assertEqual(report["status"], "routing_unavailable")
             self.assertEqual(report["comparisons"], [])
             self.assertEqual(report["diesel"]["kind"], "configured_assumption")
