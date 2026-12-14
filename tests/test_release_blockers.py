@@ -86,8 +86,13 @@ class KeylessDemoTests(unittest.IsolatedAsyncioTestCase):
                 status, bootstrap = await self.request(app, "GET", "/api/bootstrap")
                 self.assertEqual(status, 200)
                 self.assertFalse(bootstrap["live_available"])
-            run_id = get_history(target)[0]["id"]
-            report = get_evidence(target, run_id)
+            # Windows temp directories can use an alias for the canonical path.
+            aliased_target = target / ".." / target.name
+            history = get_history(target)
+            self.assertEqual(len(history), 1)
+            self.assertEqual(get_history(aliased_target), history)
+            run_id = history[0]["id"]
+            report = get_evidence(aliased_target, run_id)
             self.assertTrue(report["archived_demo"])
             self.assertFalse(report["verified_options"])
             self.assertEqual(len(report["routes"]), 2)

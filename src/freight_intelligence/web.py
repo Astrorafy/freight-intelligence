@@ -86,6 +86,7 @@ async def read_inputs(request):
 
 
 def get_history(data):
+    data = data.resolve()
     items = {}
     for path in history_files(data):
         try:
@@ -105,6 +106,7 @@ def get_history(data):
 def get_evidence(data, run_id):
     if not RUN_ID.fullmatch(run_id):
         return None
+    data = data.resolve()
     for path in history_files(data):
         try:
             with read_db(path) as db:
