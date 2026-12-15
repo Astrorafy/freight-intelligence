@@ -451,7 +451,7 @@ function render() {
   $("page-title").textContent = title;
   $("page-description").textContent = description;
   $("breadcrumb").textContent = crumb ?? title;
-  document.title = `${crumb ?? title} · Freight Intelligence`;
+  document.title = `${crumb ?? title} · FreightIntel`;
   document.querySelectorAll("nav a").forEach(link => {
     if (link.dataset.page === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");

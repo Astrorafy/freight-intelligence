@@ -1,4 +1,10 @@
-# Freight Intelligence V1.0 pre-release QA
+# FreightIntel V1.0 pre-release QA
+
+## Phase 11.1 branding review
+
+The FreightIntel logo, favicon, subtitle and tagline reuse the existing dark palette. Chrome rendered all nine workspaces from a fresh keyless demo at desktop width. Each workspace also loaded at 390 px without document-wide horizontal overflow or JavaScript page errors. The capture session saved a fictional, review-only fuel comparison and a separate what-if scenario using the archived trip. The checked-in screenshots contain fictional company records and dated public-provider evidence.
+
+Local verification passed 68 Python tests, four JavaScript tests, JavaScript syntax checks and Python dependency checks. [Screenshot gallery](../README.md#workspaces) · [Draft release notes](RELEASE_NOTES.md)
 
 **Audit date:** December 10, 2026 (Québec time)
 

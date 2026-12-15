@@ -100,7 +100,7 @@ def create_demo(directory: Path, now=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Initialize a new keyless Freight Intelligence demo directory.")
+    parser = argparse.ArgumentParser(description="Initialize a new keyless FreightIntel demo directory.")
     parser.add_argument("--data", type=Path, default=Path("data/demo"))
     args = parser.parse_args()
     try:

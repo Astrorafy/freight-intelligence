@@ -159,7 +159,7 @@ def create_app(data: Path) -> FastAPI:
             stop.set()
             await worker
 
-    app = FastAPI(title="Freight Intelligence", docs_url=None, redoc_url=None, openapi_url=None,
+    app = FastAPI(title="FreightIntel", docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     app.mount("/assets", StaticFiles(directory=STATIC), name="assets")
@@ -676,7 +676,7 @@ def create_app(data: Path) -> FastAPI:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the local Freight Intelligence application.")
+    parser = argparse.ArgumentParser(description="Run the local FreightIntel application.")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--data", type=Path, default=Path("data"))
     args = parser.parse_args()

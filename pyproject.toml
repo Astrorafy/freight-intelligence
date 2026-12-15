@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "freight-intelligence"
 version = "1.0.0"
-description = "Freight trip planning and decision support for Québec trucking companies"
+description = "FreightIntel — Predictive Freight Intelligence for Québec trucking companies"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["shapely>=2,<3", "tzdata>=2026.1"]
