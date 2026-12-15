@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: freightintel-demo
+    runtime: python
+    plan: free
+    region: virginia
+    branch: main
+    autoDeployTrigger: checksPass
+    buildCommand: python -m pip install '.[web]' && python -m pip check
+    startCommand: python -m freight_intelligence.hosted
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14.5"

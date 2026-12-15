@@ -135,7 +135,7 @@ def get_evidence(data, run_id):
     return None
 
 
-def create_app(data: Path) -> FastAPI:
+def create_app(data: Path, *, public_host: str | None = None) -> FastAPI:
     data = data.resolve()
     @asynccontextmanager
     async def lifespan(_):
@@ -152,16 +152,18 @@ def create_app(data: Path) -> FastAPI:
                 except TimeoutError:
                     pass
 
-        worker = asyncio.create_task(assess_regularly())
+        worker = None if public_host else asyncio.create_task(assess_regularly())
         try:
             yield
         finally:
             stop.set()
-            await worker
+            if worker:
+                await worker
 
     app = FastAPI(title="FreightIntel", docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[public_host] if public_host else
+                       ["127.0.0.1", "localhost", "testserver"])
     app.mount("/assets", StaticFiles(directory=STATIC), name="assets")
     jobs = {}
     lock = Lock()
@@ -191,7 +193,8 @@ def create_app(data: Path) -> FastAPI:
     @app.get("/api/bootstrap")
     def bootstrap():
         return {"runs": get_history(data), "defaults": defaults(),
-                "live_available": bool(os.environ.get("ORS_API_KEY", "").strip())}
+                "live_available": not public_host and bool(os.environ.get("ORS_API_KEY", "").strip()),
+                "public_demo": bool(public_host)}
 
     def shipment_records():
         records = shipments.list()
@@ -352,7 +355,7 @@ def create_app(data: Path) -> FastAPI:
 
     @app.get("/api/fuel/resources")
     def fuel_resources():
-        return fuel.resources(datetime.now(UTC))
+        return {**fuel.resources(datetime.now(UTC)), "refresh_available": not public_host}
 
     def refresh_fuel_resources():
         with fuel_refresh_lock:
@@ -360,6 +363,8 @@ def create_app(data: Path) -> FastAPI:
 
     @app.post("/api/fuel/resources")
     async def update_fuel_resources(request: Request):
+        if public_host:
+            raise HTTPException(403, "Public price refresh is disabled in the hosted demo.")
         await read_inputs(request)
         return await asyncio.to_thread(refresh_fuel_resources)
 
@@ -606,6 +611,8 @@ def create_app(data: Path) -> FastAPI:
 
     @app.post("/api/runs", status_code=202)
     async def start_run(request: Request, background: BackgroundTasks):
+        if public_host:
+            raise HTTPException(403, "The hosted demo uses archived routing evidence.")
         values = await read_inputs(request)
         key = os.environ.get("ORS_API_KEY", "").strip()
         if not key:

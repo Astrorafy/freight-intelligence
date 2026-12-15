@@ -67,6 +67,8 @@ The same forecast evidence feeds trip comparison, shipment planning, fleet suita
 
 [Technical architecture](docs/ARCHITECTURE.md) · [Source validation and attribution](docs/DATA_SOURCES.md) · [User guide](docs/USER_GUIDE.md)
 
+For maintainers, the [Render deployment guide](docs/DEPLOYMENT.md) covers hosting the isolated, keyless portfolio demo.
+
 ## Known limitations
 
 - **Road screening is advisory.** Nearby ramps, intersections and parallel roads can create ambiguous matches. Coverage gaps require review. HeiGIT accepted an authenticated avoidance polygon, and the route that already avoided it was returned again. A documented prohibition triggering a distinct automatic reroute remains unverified. Local-service exemptions require evidence.

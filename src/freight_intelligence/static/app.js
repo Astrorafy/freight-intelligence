@@ -117,7 +117,8 @@ async function api(url, options) {
   const result = await res.json().catch(() => { valid = false; return null; });
   if (!res.ok || !valid) {
     const error = new Error(typeof result?.detail === "string" ? result.detail
-      : "The local server did not return a usable response. Check that it is running and try again.");
+      : "FreightIntel did not return a usable response. Reload the page and try again.");
+    if (result?.code === "demo_session_expired") notice(error.message);
     error.status = res.status;
     throw error;
   }
@@ -142,7 +143,9 @@ async function bootstrap() {
   state.runs = result.runs;
   state.defaults = result.defaults;
   state.live = result.live_available;
-  $("connection").textContent = state.live ? "Live routing enabled" : "Saved results mode";
+  $("hosted-demo").hidden = !result.public_demo;
+  $("connection").textContent = result.public_demo ? "Public demo" :
+    state.live ? "Live routing enabled" : "Saved results mode";
   $("connection").classList.toggle("live", state.live);
 }
 

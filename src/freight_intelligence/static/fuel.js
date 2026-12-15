@@ -54,8 +54,10 @@ export function fuelWorkspace({ api, esc, section, dataTable, money, tag, dateTi
       ${source.fetched_utc ? ` · ${esc(dateTime(source.fetched_utc))}` : ""}
       ${source.error ? ` · ${esc(source.error)}` : ""}</li>`).join("");
     return section("Optional market benchmarks", "Published Québec regional averages in CAD/L. Station prices and company costs vary.",
-      `<div class="shipment-actions"><button id="fuel-refresh" class="button quiet" ${loading ? "disabled" : ""}>Refresh public data</button>
+      `<div class="shipment-actions"><button id="fuel-refresh" class="button quiet"
+       ${loading || resources?.refresh_available === false ? "disabled" : ""}>Refresh public data</button>
        <a class="button quiet" href="https://regieessencequebec.ca/" target="_blank" rel="noopener noreferrer">Official station prices</a></div>
+       ${resources?.refresh_available === false ? "<p>Live benchmark refresh is disabled in the public demo. Use fictional company inputs to compare fuel scenarios.</p>" : ""}
        ${statuses ? `<ul>${statuses}</ul>` : ""}
        ${series.length ? dataTable(["Region", "Latest average", "Observation date", "Status"], series.map(row =>
          [row.name, monetary(row.latest.cad_per_l), row.latest.date, row.status])) : "<p>No published benchmarks cached. Company inputs can be used independently.</p>"}
