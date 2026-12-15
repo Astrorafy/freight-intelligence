@@ -6,9 +6,13 @@
 
 *Smarter routes. Lower costs. Informed decisions.*
 
+[![Live Demo](docs/live-demo-button.svg)](https://freightintel.onrender.com/)
+
+Explore all nine workspaces without an account or an API key. The hosted demo uses temporary example data and may take a minute to wake up.
+
 FreightIntel is a local decision-support application for small and midsize trucking companies in Québec. On the **Boucherville–Saint-Hyacinthe** pilot corridor, it compares truck routes and departure times by delivery requirements, road restrictions, forecast exposure and estimated trip contribution. Each result explains the evidence behind it and identifies gaps that require review.
 
-[Run the keyless demo](#run-the-keyless-demo) · [Explore the workspaces](#workspaces) · [Read the V1.0 release notes](docs/RELEASE_NOTES.md)
+[Run the demo locally](#run-the-keyless-demo) · [Explore the workspaces](#workspaces) · [Read the V1.0 release notes](docs/RELEASE_NOTES.md)
 
 ![Intelligent Trip Planner showing two archived truck routes, estimated trip metrics and the No verified option state](docs/screenshots/trip-planner.png)
 
